@@ -5,6 +5,10 @@ metadata:
   name: {{ include "ordermanager.fullname" . }}
   labels:
     {{- include "ordermanager.labels" . | nindent 4 }}
+  {{- with include "ordermanager.annotations" (dict "root" . "kind" "servicemonitor" "extra" (ternary (dict "argocd.argoproj.io/sync-options" "SkipDryRunOnMissingResource=true") dict .Values.monitoring.skipDryRunOnMissingResource)) }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   selector:
     matchLabels:

@@ -16,9 +16,19 @@ spec:
   destination:
     server: https://kubernetes.default.svc
     namespace: decomposition-staging
+  # Sync waves (argocd.argoproj.io/sync-wave, set per kind by the chart's
+  # syncWave values) are honored by default: the namespace is created first,
+  # then each wave applies only after the previous one is Healthy.
   syncPolicy:
     automated:
       prune: true
       selfHeal: true
     syncOptions:
       - CreateNamespace=true
+      - ApplyOutOfSyncOnly=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 5s
+        factor: 2
+        maxDuration: 3m

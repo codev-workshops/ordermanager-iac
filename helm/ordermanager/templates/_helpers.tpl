@@ -25,3 +25,21 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 app.kubernetes.io/name: {{ include "ordermanager.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
+
+{{/*
+Metadata annotations: .extra merged with the Argo CD sync-wave for .kind from .Values.syncWave.
+Usage: include "ordermanager.annotations" (dict "root" . "kind" "deployment" "extra" .Values.someAnnotations)
+*/}}
+{{- define "ordermanager.annotations" -}}
+{{- $annotations := dict -}}
+{{- with .extra }}
+{{- $annotations = merge $annotations (deepCopy .) -}}
+{{- end }}
+{{- $wave := get (.root.Values.syncWave | default dict) .kind -}}
+{{- if not (or (kindIs "invalid" $wave) (eq (toString $wave) "")) }}
+{{- $_ := set $annotations "argocd.argoproj.io/sync-wave" (toString $wave) -}}
+{{- end }}
+{{- if $annotations }}
+{{- toYaml $annotations }}
+{{- end }}
+{{- end }}
