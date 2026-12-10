@@ -1,0 +1,79 @@
+replicaCount: 2
+
+image:
+  repository: 599083837640.dkr.ecr.us-east-1.amazonaws.com/workshop/microservice
+  tag: latest
+  pullPolicy: IfNotPresent
+
+nameOverride: ""
+fullnameOverride: ""
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+
+# Rendered into the ConfigMap and loaded via envFrom.
+configMap:
+  data:
+    ASPNETCORE_ENVIRONMENT: Production
+    LOG_LEVEL: Information
+
+# Extra env entries (list form, e.g. valueFrom secretKeyRef), added after the ConfigMap.
+env: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  automountServiceAccountToken: false
+
+probes:
+  liveness:
+    path: /health
+    initialDelaySeconds: 15
+    periodSeconds: 20
+  readiness:
+    path: /health
+    initialDelaySeconds: 5
+    periodSeconds: 10
+
+# Container securityContext. runAsNonRoot needs a numeric USER in the image
+# (or set runAsUser, e.g. 1654 for the .NET 8 "app" user).
+securityContext:
+  runAsNonRoot: true
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+networkPolicy:
+  enabled: true
+  allowedNamespaces:
+    - ingress-nginx
+
+monitoring:
+  enabled: true
+  path: /metrics
+  port: 8080
