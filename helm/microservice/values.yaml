@@ -33,6 +33,12 @@ autoscaling:
   maxReplicas: 10
   targetCPUUtilizationPercentage: 70
 
+# Keep at least minAvailable pods during voluntary disruptions (node drains, upgrades).
+# Needs more than minAvailable replicas, or drains block.
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
 # Rendered into the ConfigMap and loaded via envFrom.
 configMap:
   data:
