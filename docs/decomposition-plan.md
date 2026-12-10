@@ -39,6 +39,21 @@ Each extracted microservice must:
 7. **Include health check endpoints** (`/health`)
 8. **Have its own database** (no shared database)
 
+## Argo CD Sync Waves
+
+Charts annotate every resource with `argocd.argoproj.io/sync-wave`, driven by a `syncWave` map in `values.yaml` (one key per resource kind; drop a key to leave that kind at the default wave 0). Argo CD honors waves by default, so the Application manifests do not set `RespectSyncWave`; each wave must be Healthy before the next is applied.
+
+| Wave | Resources | Healthy when |
+|------|-----------|--------------|
+| — | Namespace (`CreateNamespace=true`) | Created before any wave |
+| -1 | ConfigMap (non-secret env from `configMap.data`, loaded with `envFrom`) | Applied |
+| 0 | Deployment | Rollout complete and pods Ready (`/health` readiness probe) |
+| 1 | Service, NetworkPolicy, ServiceMonitor | Applied (Service of type LoadBalancer: has an address) |
+| 2 | Ingress | Load balancer address assigned |
+| 3 | HorizontalPodAutoscaler | Applied |
+
+Extracted services should copy this convention: keep the `syncWave` map and the `ordermanager.annotations`-style helper, put config the app reads at startup in wave -1, keep a readiness probe on the Deployment, and set `argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true` on resources whose CRDs may be missing (ServiceMonitor). Application manifests keep `automated` (prune + selfHeal), `CreateNamespace=true`, `ApplyOutOfSyncOnly=true` and a `retry` policy (5 attempts, 5s backoff doubling up to 3m).
+
 ## Decomposition Order
 
 1. **Product Service** — least coupled, read-heavy

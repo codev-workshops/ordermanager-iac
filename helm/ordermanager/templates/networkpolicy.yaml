@@ -4,6 +4,10 @@ metadata:
   name: {{ include "ordermanager.fullname" . }}
   labels:
     {{- include "ordermanager.labels" . | nindent 4 }}
+  {{- with include "ordermanager.annotations" (dict "root" . "kind" "networkpolicy") }}
+  annotations:
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   podSelector:
     matchLabels:

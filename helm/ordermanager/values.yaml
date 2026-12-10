@@ -35,11 +35,15 @@ autoscaling:
   maxReplicas: 3
   targetCPUUtilizationPercentage: 80
 
-env:
-  - name: ASPNETCORE_ENVIRONMENT
-    value: Production
-  - name: ConnectionStrings__DefaultConnection
-    value: "Data Source=/data/ordermanager.db"
+# Non-secret settings, rendered into a ConfigMap and loaded with envFrom.
+configMap:
+  data:
+    ASPNETCORE_ENVIRONMENT: Production
+    ConnectionStrings__DefaultConnection: "Data Source=/data/ordermanager.db"
+
+# Extra container env entries (e.g. valueFrom secretKeyRef);
+# these override configMap keys.
+env: []
 
 persistence:
   enabled: true
@@ -50,3 +54,17 @@ monitoring:
   enabled: true
   path: /metrics
   port: 8080
+  # Lets Argo CD sync before the Prometheus Operator ServiceMonitor CRD exists.
+  skipDryRunOnMissingResource: true
+
+# Argo CD sync waves (argocd.argoproj.io/sync-wave) per resource type; lower
+# waves apply first and each wave must be Healthy before the next starts.
+# Remove a key to leave that kind unannotated (wave 0).
+syncWave:
+  configmap: "-1"
+  deployment: "0"
+  service: "1"
+  networkpolicy: "1"
+  servicemonitor: "1"
+  ingress: "2"
+  hpa: "3"
