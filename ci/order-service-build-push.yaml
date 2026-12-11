@@ -1,0 +1,207 @@
+# order-service CI/CD: build the Orders module image from ordermanager-monolith,
+# push it to ECR, then bump image.tag in helm/order-service/values-<env>.yaml so
+# Argo CD (argocd/order-service-<env>.yaml) rolls it out.
+#
+# Pull requests build, test and smoke-test only. Pushes to the default branch,
+# monolith repository_dispatch events and manual runs also push and bump dev.
+# A manual run with image_tag set promotes an existing ECR image without rebuilding.
+name: order-service build, push and deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docker/order-service.Dockerfile*
+      - ci/order-service-build-push.yaml
+  pull_request:
+    branches: [main]
+    paths:
+      - docker/order-service.Dockerfile*
+      - ci/order-service-build-push.yaml
+  repository_dispatch:
+    types: [ordermanager-monolith-updated]
+  workflow_dispatch:
+    inputs:
+      app_ref:
+        description: ordermanager-monolith ref to build
+        default: main
+      environment:
+        description: Environment whose values file gets the new tag
+        type: choice
+        options: [dev, staging]
+        default: dev
+      image_tag:
+        description: Existing ECR tag to promote (skips the build)
+        default: ""
+
+permissions:
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  AWS_ROLE_ARN: arn:aws:iam::599083837640:role/github-actions-ecr-push
+  ECR_REGISTRY: 599083837640.dkr.ecr.us-east-1.amazonaws.com
+  ECR_REPOSITORY: workshop/order-service
+  APP_REPOSITORY: codev-workshops/ordermanager-monolith
+  APP_REF: ${{ inputs.app_ref || github.event.client_payload.ref || 'main' }}
+  DEPLOY_ENV: ${{ inputs.environment || 'dev' }}
+  PUSH_IMAGE: ${{ github.event_name != 'pull_request' }}
+
+jobs:
+  test:
+    if: inputs.image_tag == ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout ordermanager-monolith
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.APP_REPOSITORY }}
+          ref: ${{ env.APP_REF }}
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Run Orders tests
+        run: dotnet test OrderManager.sln --configuration Release --filter "FullyQualifiedName~OrderService" --logger "console;verbosity=normal"
+
+  build:
+    if: inputs.image_tag == ''
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout ordermanager-monolith
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ env.APP_REPOSITORY }}
+          ref: ${{ env.APP_REF }}
+          path: app
+
+      - name: Checkout IaC
+        uses: actions/checkout@v4
+        with:
+          path: iac
+
+      - name: Compute image tag
+        id: meta
+        working-directory: app
+        run: |
+          sha="$(git rev-parse HEAD)"
+          echo "revision=${sha}" >> "$GITHUB_OUTPUT"
+          echo "tag=sha-${sha:0:12}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: app
+          file: iac/docker/order-service.Dockerfile
+          load: true
+          tags: |
+            ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ steps.meta.outputs.tag }}
+          build-args: |
+            VERSION=${{ steps.meta.outputs.tag }}
+            REVISION=${{ steps.meta.outputs.revision }}
+          cache-from: type=gha,scope=order-service
+          cache-to: type=gha,mode=max,scope=order-service
+
+      - name: Smoke test
+        env:
+          IMAGE: ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ steps.meta.outputs.tag }}
+        run: |
+          docker run -d --name order-service --read-only --tmpfs /tmp --tmpfs /data:uid=1654 -p 8080:8080 "$IMAGE"
+          for _ in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/api/orders > /dev/null; then
+              curl -fsS -X POST http://localhost:8080/api/orders \
+                -H 'Content-Type: application/json' \
+                -d '{"customerId":1,"items":[{"productId":1,"quantity":1}]}' > /dev/null
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs order-service
+          exit 1
+
+      - name: Configure AWS credentials
+        if: env.PUSH_IMAGE == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        if: env.PUSH_IMAGE == 'true'
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Push image
+        if: env.PUSH_IMAGE == 'true'
+        env:
+          IMAGE: ${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}:${{ steps.meta.outputs.tag }}
+        run: docker push "$IMAGE"
+
+  update-helm-values:
+    needs: [test, build]
+    if: >-
+      always() && github.event_name != 'pull_request' &&
+      (needs.build.result == 'success' ||
+       (needs.build.result == 'skipped' && inputs.image_tag != ''))
+    runs-on: ubuntu-latest
+    concurrency:
+      group: order-service-values-${{ inputs.environment || 'dev' }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      pull-requests: write
+      id-token: write
+    env:
+      IMAGE_TAG: ${{ inputs.image_tag || needs.build.outputs.image_tag }}
+      VALUES_FILE: helm/order-service/values-${{ inputs.environment || 'dev' }}.yaml
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Verify image exists in ECR
+        run: aws ecr describe-images --repository-name "$ECR_REPOSITORY" --image-ids imageTag="$IMAGE_TAG" > /dev/null
+
+      - name: Checkout IaC
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Set image tag
+        run: yq -i '.image.tag = strenv(IMAGE_TAG)' "$VALUES_FILE"
+
+      # The default branch requires pull requests, so the bump lands through a PR.
+      - name: Open image tag bump PR
+        id: bump
+        uses: peter-evans/create-pull-request@v7
+        with:
+          branch: deploy/order-service-${{ env.DEPLOY_ENV }}
+          commit-message: "order-service: deploy ${{ env.IMAGE_TAG }} to ${{ env.DEPLOY_ENV }}"
+          title: "order-service: deploy ${{ env.IMAGE_TAG }} to ${{ env.DEPLOY_ENV }}"
+          body: >-
+            Sets `image.tag` in `${{ env.VALUES_FILE }}` to `${{ env.IMAGE_TAG }}`
+            (${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}), built from
+            ${{ env.APP_REPOSITORY }}@${{ env.APP_REF }} by
+            ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}.
+          add-paths: ${{ env.VALUES_FILE }}
+          delete-branch: true
+
+      - name: Enable auto-merge
+        if: steps.bump.outputs.pull-request-number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ steps.bump.outputs.pull-request-number }}
+        run: |
+          if ! gh pr merge "$PR_NUMBER" --auto --squash; then
+            echo "::warning::Auto-merge is unavailable, merge PR ${PR_NUMBER} to deploy"
+          fi

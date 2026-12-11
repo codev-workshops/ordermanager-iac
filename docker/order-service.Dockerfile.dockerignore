@@ -1,0 +1,12 @@
+# BuildKit reads <Dockerfile>.dockerignore next to the Dockerfile, so this
+# applies to the ordermanager-monolith build context.
+**/bin/
+**/obj/
+**/*.db
+**/node_modules/
+client-app/
+tests/
+.git/
+.vs/
+**/*.user
+**/appsettings.Development.json

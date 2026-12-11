@@ -1,0 +1,40 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: order-service-dev
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: ordermanager
+    app.kubernetes.io/component: order-service
+    platform/environment: dev
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/codev-workshops/ordermanager-iac.git
+    targetRevision: main
+    path: helm/order-service
+    helm:
+      releaseName: order-service-dev
+      valueFiles:
+        - values.yaml
+        - values-dev.yaml
+  # decomposition-dev is provisioned by the platform (see namespaces/), so Argo CD
+  # must not create it.
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: decomposition-dev
+  revisionHistoryLimit: 5
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - PruneLast=true
+    retry:
+      limit: 5
+      backoff:
+        duration: 10s
+        factor: 2
+        maxDuration: 3m
