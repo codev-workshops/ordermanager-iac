@@ -1,0 +1,10 @@
+# Mirrors what the platform's K8sNamespaces CDK construct creates for this
+# NamespaceConfig (platform-engineering-shared-services cdk/bin/cdk.ts).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: decomposition-dev
+  labels:
+    app.kubernetes.io/managed-by: cdk
+    platform/environment: dev
+    platform/team: dotnet-angular-monolith

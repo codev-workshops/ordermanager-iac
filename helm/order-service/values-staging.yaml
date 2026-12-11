@@ -1,0 +1,24 @@
+replicaCount: 1
+
+image:
+  tag: staging-latest
+
+ingress:
+  hosts:
+    - host: orders-staging.workshop.local
+      paths:
+        - path: /api/orders
+          pathType: Prefix
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+persistence:
+  enabled: true
+  size: 1Gi
+  storageClass: gp2

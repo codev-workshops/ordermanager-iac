@@ -1,0 +1,18 @@
+# Platform standard quota (k8s/resource-quotas/standard.yaml) with the CDK
+# construct's naming. order-service uses at most:
+#   dev:     1 pod,  50m/128Mi requests, 250m/256Mi limits, 0 PVCs
+#   staging: 1 pod, 100m/256Mi requests, 500m/512Mi limits, 1 PVC (1Gi gp2)
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: decomposition-staging-quota
+  namespace: decomposition-staging
+spec:
+  hard:
+    requests.cpu: "2"
+    requests.memory: 4Gi
+    limits.cpu: "4"
+    limits.memory: 8Gi
+    pods: "20"
+    services: "10"
+    persistentvolumeclaims: "5"

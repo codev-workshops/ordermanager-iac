@@ -1,0 +1,27 @@
+replicaCount: 1
+
+image:
+  tag: dev-latest
+
+ingress:
+  hosts:
+    - host: orders-dev.workshop.local
+      paths:
+        - path: /api/orders
+          pathType: Prefix
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 250m
+    memory: 256Mi
+
+env:
+  - name: ASPNETCORE_ENVIRONMENT
+    value: Development
+
+persistence:
+  enabled: false
+  size: 256Mi

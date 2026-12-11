@@ -1,0 +1,97 @@
+replicaCount: 1
+
+image:
+  repository: 599083837640.dkr.ecr.us-east-1.amazonaws.com/workshop/order-service
+  # Set per environment in values-<env>.yaml; CI bumps it to the pushed image tag.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+
+podAnnotations: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1654
+  runAsGroup: 1654
+  fsGroup: 1654
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 80
+  targetPort: 8080
+
+# Only the Orders API is routed to this service; the other monolith modules stay
+# behind the ordermanager release until they are extracted.
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-staging
+  hosts:
+    - host: orders.workshop.local
+      paths:
+        - path: /api/orders
+          pathType: Prefix
+  tls: []
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 3
+  targetCPUUtilizationPercentage: 80
+
+# The platform standard is /health; the monolith code has no health endpoint
+# yet, so probe the Orders API until it adds app.MapHealthChecks("/health").
+probes:
+  path: /api/orders
+
+env:
+  - name: ASPNETCORE_ENVIRONMENT
+    value: Production
+
+# The service's own SQLite database (database-per-service).
+database:
+  fileName: orders.db
+
+persistence:
+  enabled: true
+  mountPath: /data
+  size: 1Gi
+  storageClass: gp2
+
+networkPolicy:
+  enabled: true
+  # Extra egress rules, e.g. to product/customer/inventory services once extracted.
+  extraEgress: []
+
+monitoring:
+  enabled: true
+  path: /metrics
+  interval: 30s
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
